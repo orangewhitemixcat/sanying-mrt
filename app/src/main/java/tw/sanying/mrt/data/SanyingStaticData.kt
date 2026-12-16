@@ -28,8 +28,8 @@ object SanyingStaticData {
             district = "土城區",
             address = "新北市土城區中央路四段",
             transferInfo = "轉乘 台北捷運板南線 (BL01)",
-            coordinate = GeoCoordinate(24.95930, 121.41990),
-            travelSecondsToNext = 105
+            coordinate = GeoCoordinate(24.959722, 121.419444),
+            travelSecondsToNext = 99
         ),
         Station(
             id = "LB02",
@@ -38,7 +38,7 @@ object SanyingStaticData {
             nameEn = "Mazutian",
             district = "土城區",
             address = "新北市土城區中央路四段",
-            coordinate = GeoCoordinate(24.95374, 121.41235),
+            coordinate = GeoCoordinate(24.953341, 121.411872),
             travelSecondsToNext = 120
         ),
         Station(
@@ -48,8 +48,8 @@ object SanyingStaticData {
             nameEn = "Changshoushan",
             district = "三峽區",
             address = "新北市三峽區介壽路三段190號",
-            coordinate = GeoCoordinate(24.94440, 121.40290),
-            travelSecondsToNext = 135
+            coordinate = GeoCoordinate(24.944376, 121.402946),
+            travelSecondsToNext = 112
         ),
         Station(
             id = "LB04",
@@ -59,7 +59,7 @@ object SanyingStaticData {
             district = "三峽區",
             address = "新北市三峽區環河路近橫溪橋",
             coordinate = GeoCoordinate(24.93718, 121.39041),
-            travelSecondsToNext = 95
+            travelSecondsToNext = 115
         ),
         Station(
             id = "LB05",
@@ -70,7 +70,7 @@ object SanyingStaticData {
             district = "三峽區",
             address = "新北市三峽區龍埔路",
             coordinate = GeoCoordinate(24.93987, 121.38467),
-            travelSecondsToNext = 100
+            travelSecondsToNext = 145
         ),
         Station(
             id = "LB06",
@@ -81,7 +81,7 @@ object SanyingStaticData {
             district = "三峽區",
             address = "新北市三峽區國慶路近三樹路口",
             coordinate = GeoCoordinate(24.93886, 121.37650),
-            travelSecondsToNext = 105
+            travelSecondsToNext = 155
         ),
         Station(
             id = "LB07",
@@ -92,7 +92,7 @@ object SanyingStaticData {
             district = "三峽區",
             address = "新北市三峽區復興路280號",
             coordinate = GeoCoordinate(24.93971, 121.36689),
-            travelSecondsToNext = 180 // 跨越三峽河、大漢溪與三鶯新生地，站距較長
+            travelSecondsToNext = 222 // 跨越三峽河、大漢溪與三鶯新生地，TDX 官方行駛秒數 222s
         ),
         Station(
             id = "LB08",
@@ -104,7 +104,7 @@ object SanyingStaticData {
             address = "新北市鶯歌區館前路299號",
             transferInfo = "轉乘 臺鐵縱貫線 鶯歌車站",
             coordinate = GeoCoordinate(24.95861, 121.35500),
-            travelSecondsToNext = 105
+            travelSecondsToNext = 101
         ),
         Station(
             id = "LB09",
@@ -114,7 +114,7 @@ object SanyingStaticData {
             district = "鶯歌區",
             address = "新北市鶯歌區重慶街28之2號",
             coordinate = GeoCoordinate(24.95258, 121.34949),
-            travelSecondsToNext = 95
+            travelSecondsToNext = 96
         ),
         Station(
             id = "LB10",
@@ -124,7 +124,7 @@ object SanyingStaticData {
             district = "鶯歌區",
             address = "新北市鶯歌區國華路66號",
             coordinate = GeoCoordinate(24.95534, 121.34219),
-            travelSecondsToNext = 110
+            travelSecondsToNext = 140
         ),
         Station(
             id = "LB11",
@@ -134,7 +134,7 @@ object SanyingStaticData {
             district = "鶯歌區",
             address = "新北市鶯歌區鶯桃路296號",
             coordinate = GeoCoordinate(24.96084, 121.33443),
-            travelSecondsToNext = 100
+            travelSecondsToNext = 118
         ),
         Station(
             id = "LB12",

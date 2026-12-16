@@ -23,6 +23,22 @@ class TrackAndInterpolatorTest {
     }
 
     @Test
+    fun parseWktMultiLineString_stitchesUnorderedAndReversedSegments() {
+        // 模擬真實 TDX NTMC Shape LB 的 4 段亂序且第 4 段反向結構
+        val wkt = "MULTILINESTRING(" +
+            "(121.330 24.966, 121.360 24.950, 121.388 24.938)," +
+            "(121.408 24.950, 121.418 24.959)," +
+            "(121.388 24.938, 121.408 24.950)," +
+            "(121.421 24.961, 121.418 24.959)" +
+            ")"
+        val points = TrackGeometry.parseWktLineString(wkt)
+        // 應完整拼接全部 4 段（去重相鄰接點後共 6 個連續點），不會漏掉任何一段
+        assertEquals(6, points.size)
+        assertEquals(24.966, points.first().latitude, 1e-5)
+        assertEquals(24.961, points.last().latitude, 1e-5)
+    }
+
+    @Test
     fun trackGeometry_hasMonotonicStationDistancesAndRealisticLength() {
         val geometry = TrackGeometry(
             rawPolyline = SanyingStaticData.fallbackTrackPolyline,

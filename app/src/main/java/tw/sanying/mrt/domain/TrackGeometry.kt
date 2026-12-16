@@ -188,18 +188,18 @@ class TrackGeometry(
         }
 
         /**
-         * 解析 TDX Shape API 回傳的 WKT 幾何字串（支援 LINESTRING 與 MULTILINESTRING）。
-         * 範例：LINESTRING(121.4199 24.9593, 121.4123 24.9537)
+         * 解析 TDX Shape API 回傳的 WKT 幾何字串（支援 LINESTRING 與多段 MULTILINESTRING）。
+         * 針對像三鶯線由多段未依序排列（甚至部分反向）的 MULTILINESTRING 組成之圖資，
+         * 會以最近端點貪婪接龍演算法自動拼接為單一條完整連續軌道。
          */
         fun parseWktLineString(wkt: String?): List<GeoCoordinate> {
             if (wkt.isNullOrBlank()) return emptyList()
             val cleaned = wkt.trim()
-            // 擷取最長的一組括號座標序列（相容 LINESTRING 與 MULTILINESTRING）
             val regex = Regex("\\(([^()]+)\\)")
             val groups = regex.findAll(cleaned).map { it.groupValues[1] }.toList()
             if (groups.isEmpty()) return emptyList()
 
-            val parsedGroups = groups.map { group ->
+            val segments = groups.map { group ->
                 group.split(",").mapNotNull { pair ->
                     val parts = pair.trim().split(Regex("\\s+"))
                     if (parts.size >= 2) {
@@ -212,8 +212,84 @@ class TrackGeometry(
                 }
             }.filter { it.size >= 2 }
 
-            // 若為 MULTILINESTRING，取點數最多或合併相鄰線段
-            return parsedGroups.maxByOrNull { it.size }.orEmpty()
+            if (segments.isEmpty()) return emptyList()
+            if (segments.size == 1) return segments.first()
+
+            return stitchSegments(segments)
+        }
+
+        /**
+         * 將多段子折線依端點距離自動正反翻轉並首尾相連。
+         */
+        private fun stitchSegments(segments: List<List<GeoCoordinate>>): List<GeoCoordinate> {
+            val remaining = segments.toMutableList()
+            // 從點數最多的主段開始向前後兩端延伸拼接
+            val longestIdx = remaining.indices.maxByOrNull { remaining[it].size } ?: 0
+            val chain = remaining.removeAt(longestIdx).toMutableList()
+
+            while (remaining.isNotEmpty()) {
+                var bestIdx = -1
+                var bestDist = Double.MAX_VALUE
+                var attachToEnd = true
+                var shouldReverse = false
+
+                val chainStart = chain.first()
+                val chainEnd = chain.last()
+
+                for (i in remaining.indices) {
+                    val seg = remaining[i]
+                    val segStart = seg.first()
+                    val segEnd = seg.last()
+
+                    // 4 種接法：接在尾巴（正向/反向）、接在頭端（正向/反向）
+                    val dEndToStart = haversineMeters(chainEnd, segStart)
+                    if (dEndToStart < bestDist) {
+                        bestDist = dEndToStart
+                        bestIdx = i
+                        attachToEnd = true
+                        shouldReverse = false
+                    }
+                    val dEndToEnd = haversineMeters(chainEnd, segEnd)
+                    if (dEndToEnd < bestDist) {
+                        bestDist = dEndToEnd
+                        bestIdx = i
+                        attachToEnd = true
+                        shouldReverse = true
+                    }
+                    val dStartToEnd = haversineMeters(chainStart, segEnd)
+                    if (dStartToEnd < bestDist) {
+                        bestDist = dStartToEnd
+                        bestIdx = i
+                        attachToEnd = false
+                        shouldReverse = false
+                    }
+                    val dStartToStart = haversineMeters(chainStart, segStart)
+                    if (dStartToStart < bestDist) {
+                        bestDist = dStartToStart
+                        bestIdx = i
+                        attachToEnd = false
+                        shouldReverse = true
+                    }
+                }
+
+                if (bestIdx < 0) break
+                val picked = remaining.removeAt(bestIdx)
+                val oriented = if (shouldReverse) picked.reversed() else picked
+
+                if (attachToEnd) {
+                    val toAdd = if (haversineMeters(chain.last(), oriented.first()) < 5.0) {
+                        oriented.drop(1)
+                    } else oriented
+                    chain.addAll(toAdd)
+                } else {
+                    val toPrepend = if (haversineMeters(oriented.last(), chain.first()) < 5.0) {
+                        oriented.dropLast(1)
+                    } else oriented
+                    chain.addAll(0, toPrepend)
+                }
+            }
+
+            return chain
         }
     }
 }

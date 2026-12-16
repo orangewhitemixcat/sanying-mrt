@@ -31,20 +31,16 @@ data class TdxLiveBoardItem(
     @SerialName("StationID") val stationId: String = "",
     @SerialName("StationName") val stationName: TdxNameType? = null,
     @SerialName("TripHeadSign") val tripHeadSign: String? = null,
-    @SerialName("DestinationStaionID") val destinationStationIdTypo: String? = null, // 部分舊版 TDX 欄位拼字兼容
+    @SerialName("DestinationStaionID") val destinationStationIdTypo: String? = null, // TDX 欄位拼字相容
     @SerialName("DestinationStationID") val destinationStationId: String? = null,
     @SerialName("DestinationStationName") val destinationStationName: TdxNameType? = null,
-    @SerialName("EstimateTime") val estimateTime: Int? = null, // 單位：分鐘或秒（部分版本為分鐘，需視回傳判斷）
+    @SerialName("EstimateTime") val estimateTime: Int? = null,
     @SerialName("EstimateTimeInSeconds") val estimateTimeInSeconds: Int? = null,
     @SerialName("ServiceStatus") val serviceStatus: Int? = 0,
     @SerialName("UpdateTime") val updateTime: String? = null
 ) {
     fun resolvedDestinationId(): String? = destinationStationId ?: destinationStationIdTypo
 
-    /**
-     * TDX Metro LiveBoard v2 的 EstimateTime 預設單位為「分鐘」（有時 v3 或特定系統帶秒數欄位）。
-     * 這裡優先讀取 EstimateTimeInSeconds；否則依 TDX v2 規範將 EstimateTime（分鐘）轉為秒數。
-     */
     fun resolvedEstimateSeconds(): Int? {
         if (estimateTimeInSeconds != null) return estimateTimeInSeconds
         val minutes = estimateTime ?: return null
@@ -72,4 +68,57 @@ data class TdxStationItem(
     @SerialName("StationID") val stationId: String = "",
     @SerialName("StationName") val stationName: TdxNameType? = null,
     @SerialName("StationPosition") val stationPosition: TdxPointType? = null
+)
+
+/**
+ * TDX 捷運站間運行時間回傳結構 (/v2/Rail/Metro/S2STravelTime/NTMC)
+ */
+@Serializable
+data class TdxS2STravelTimeItem(
+    @SerialName("LineID") val lineId: String? = null,
+    @SerialName("TravelTimes") val travelTimes: List<TdxTravelSegment> = emptyList()
+)
+
+@Serializable
+data class TdxTravelSegment(
+    @SerialName("FromStationID") val fromStationId: String = "",
+    @SerialName("ToStationID") val toStationId: String = "",
+    @SerialName("RunTime") val runTime: Int = 0,
+    @SerialName("StopTime") val stopTime: Int = 25
+)
+
+/**
+ * TDX 捷運車站時刻表回傳結構 (/v2/Rail/Metro/StationTimeTable/NTMC)
+ * 作為三鶯線 LiveBoard 尚未開通前的官方即時班表推估來源。
+ */
+@Serializable
+data class TdxStationTimeTableItem(
+    @SerialName("LineID") val lineId: String? = null,
+    @SerialName("StationID") val stationId: String = "",
+    @SerialName("DestinationStaionID") val destinationStationIdTypo: String? = null,
+    @SerialName("DestinationStationID") val destinationStationId: String? = null,
+    @SerialName("DestinationStationName") val destinationStationName: TdxNameType? = null,
+    @SerialName("ServiceDay") val serviceDay: TdxServiceDay? = null,
+    @SerialName("Timetables") val timetables: List<TdxTimetableEntry> = emptyList()
+) {
+    fun resolvedDestinationId(): String? = destinationStationId ?: destinationStationIdTypo
+}
+
+@Serializable
+data class TdxServiceDay(
+    @SerialName("ServiceTag") val serviceTag: String? = null,
+    @SerialName("Monday") val monday: Boolean = false,
+    @SerialName("Tuesday") val tuesday: Boolean = false,
+    @SerialName("Wednesday") val wednesday: Boolean = false,
+    @SerialName("Thursday") val thursday: Boolean = false,
+    @SerialName("Friday") val friday: Boolean = false,
+    @SerialName("Saturday") val saturday: Boolean = false,
+    @SerialName("Sunday") val sunday: Boolean = false
+)
+
+@Serializable
+data class TdxTimetableEntry(
+    @SerialName("Sequence") val sequence: Int = 0,
+    @SerialName("ArrivalTime") val arrivalTime: String? = null,
+    @SerialName("DepartureTime") val departureTime: String? = null
 )
