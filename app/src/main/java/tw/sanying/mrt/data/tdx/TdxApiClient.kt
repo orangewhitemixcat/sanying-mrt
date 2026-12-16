@@ -239,7 +239,7 @@ class TdxApiClient(
                 .get()
                 .header("Authorization", "Bearer $token")
                 .header("Accept", "application/json")
-                .header("Accept-Encoding", "gzip")
+                // 不手動設定 Accept-Encoding，讓 OkHttp 內建 BridgeInterceptor 自動處理 gzip 壓縮與解壓縮
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
