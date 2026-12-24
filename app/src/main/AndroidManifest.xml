@@ -11,7 +11,7 @@
 
     <application
         android:name=".SanyingMrtApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@drawable/ic_launcher"

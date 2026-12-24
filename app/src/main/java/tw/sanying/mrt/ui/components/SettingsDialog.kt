@@ -37,12 +37,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import tw.sanying.mrt.data.UserPreferences
 import tw.sanying.mrt.domain.model.DataSourceMode
+import tw.sanying.mrt.domain.model.MrtLineConfig
 
 /**
  * 設定視窗：管理資料來源（模擬 / 交通部 TDX 即時 API）、TDX 金鑰與更新頻率。
  */
 @Composable
 fun SettingsDialog(
+    lines: List<MrtLineConfig>,
     preferences: UserPreferences,
     isTestingConnection: Boolean,
     connectionTestMessage: String?,
@@ -55,6 +57,13 @@ fun SettingsDialog(
     var clientSecret by remember(preferences) { mutableStateOf(preferences.tdxClientSecret) }
     var pollingSeconds by remember(preferences) { mutableIntStateOf(preferences.pollingIntervalSeconds) }
     var showSecret by remember { mutableStateOf(false) }
+
+    val lineNames = remember(lines) {
+        lines.joinToString("、") { it.nameZh }.ifBlank { "捷運路線" }
+    }
+    val operatorSummary = remember(lines) {
+        lines.map { it.operatorCode }.distinct().joinToString(" / ").ifBlank { "TDX" }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -88,7 +97,7 @@ fun SettingsDialog(
                     Column {
                         Text("擬真模擬模式（免金鑰）", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "開箱即用，依三鶯線真實站距模擬 6 班雙向列車動態。",
+                            "開箱即用，依${lineNames}真實站距模擬雙向列車動態。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -106,7 +115,7 @@ fun SettingsDialog(
                     Column {
                         Text("交通部 TDX 即時動態", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "串接 TDX NTMC 三鶯線 LiveBoard、Shape 與車站 API。",
+                            "串接 TDX $operatorSummary ${lineNames} LiveBoard、Shape 與車站 API。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -192,7 +201,7 @@ fun SettingsDialog(
                     }
 
                     Text(
-                        text = "提示：可至 tdx.transportdata.tw 免費註冊會員取得 API 金鑰。地圖本身使用 OpenStreetMap，完全不需申請地圖金鑰。",
+                        text = "提示：Client Secret 將透過 Android Keystore 加密保存於本機，且不參與雲端備份。可至 tdx.transportdata.tw 免費註冊取得 API 金鑰。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

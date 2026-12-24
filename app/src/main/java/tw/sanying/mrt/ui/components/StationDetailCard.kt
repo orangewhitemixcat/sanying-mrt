@@ -35,18 +35,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import tw.sanying.mrt.domain.model.LiveTrain
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 import tw.sanying.mrt.domain.model.StationArrival
 import tw.sanying.mrt.domain.model.TrainDirection
-import tw.sanying.mrt.ui.theme.DirectionToDingpuColor
-import tw.sanying.mrt.ui.theme.DirectionToFudeColor
-import tw.sanying.mrt.ui.theme.SanyingBlue
 
 /**
  * 點選地圖上車站後於底部展開的即時到站電子看板卡片。
  */
 @Composable
 fun StationDetailCard(
+    line: MrtLineConfig,
     station: Station,
     arrivals: List<StationArrival>,
     isFavorite: Boolean,
@@ -54,9 +53,9 @@ fun StationDetailCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val toFude = arrivals.filter { it.direction == TrainDirection.TO_YINGTAO_FUDE }
+    val forwardArrivals = arrivals.filter { it.direction == TrainDirection.FORWARD }
         .sortedBy { it.estimateSeconds }
-    val toDingpu = arrivals.filter { it.direction == TrainDirection.TO_DINGPU }
+    val reverseArrivals = arrivals.filter { it.direction == TrainDirection.REVERSE }
         .sortedBy { it.estimateSeconds }
 
     Card(
@@ -70,10 +69,10 @@ fun StationDetailCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 站號徽章
+                // 站號徽章（依路線主色）
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = SanyingBlue
+                    color = Color(line.colorHex)
                 ) {
                     Text(
                         text = station.id,
@@ -157,17 +156,19 @@ fun StationDetailCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 DirectionArrivalTile(
-                    title = TrainDirection.TO_YINGTAO_FUDE.label,
-                    accentColor = DirectionToFudeColor,
-                    isTerminal = station.id == TrainDirection.TO_YINGTAO_FUDE.destinationStationId,
-                    arrivals = toFude,
+                    title = line.forwardLabel,
+                    defaultDestinationName = line.forwardTerminalName,
+                    accentColor = Color(line.forwardColorHex),
+                    isTerminal = station.id == line.forwardTerminalId,
+                    arrivals = forwardArrivals,
                     modifier = Modifier.weight(1f)
                 )
                 DirectionArrivalTile(
-                    title = TrainDirection.TO_DINGPU.label,
-                    accentColor = DirectionToDingpuColor,
-                    isTerminal = station.id == TrainDirection.TO_DINGPU.destinationStationId,
-                    arrivals = toDingpu,
+                    title = line.reverseLabel,
+                    defaultDestinationName = line.reverseTerminalName,
+                    accentColor = Color(line.reverseColorHex),
+                    isTerminal = station.id == line.reverseTerminalId,
+                    arrivals = reverseArrivals,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -178,6 +179,7 @@ fun StationDetailCard(
 @Composable
 private fun DirectionArrivalTile(
     title: String,
+    defaultDestinationName: String,
     accentColor: Color,
     isTerminal: Boolean,
     arrivals: List<StationArrival>,
@@ -185,6 +187,11 @@ private fun DirectionArrivalTile(
 ) {
     val first = arrivals.getOrNull(0)
     val second = arrivals.getOrNull(1)
+    val effectiveTitle = if (first != null && first.destinationName.isNotBlank() && first.destinationName != defaultDestinationName) {
+        "往 ${first.destinationName}"
+    } else {
+        title
+    }
 
     Surface(
         modifier = modifier,
@@ -201,7 +208,7 @@ private fun DirectionArrivalTile(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = title,
+                    text = effectiveTitle,
                     style = MaterialTheme.typography.labelLarge,
                     color = accentColor,
                     fontWeight = FontWeight.Bold
@@ -249,16 +256,13 @@ private fun DirectionArrivalTile(
  */
 @Composable
 fun TrainDetailCard(
+    line: MrtLineConfig,
     train: LiveTrain,
     onJumpToNextStation: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = if (train.direction == TrainDirection.TO_YINGTAO_FUDE) {
-        DirectionToFudeColor
-    } else {
-        DirectionToDingpuColor
-    }
+    val accent = Color(line.directionColorHex(train.direction))
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -286,7 +290,7 @@ fun TrainDetailCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "三鶯線列車 · ${train.direction.label}",
+                    text = "${line.nameZh}列車 · ${train.directionLabel()}",
                     style = MaterialTheme.typography.labelLarge,
                     color = accent,
                     fontWeight = FontWeight.Bold

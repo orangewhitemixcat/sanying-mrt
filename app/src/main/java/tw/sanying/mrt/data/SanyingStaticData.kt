@@ -1,6 +1,7 @@
 package tw.sanying.mrt.data
 
 import tw.sanying.mrt.domain.model.GeoCoordinate
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 
 /**
@@ -12,9 +13,42 @@ import tw.sanying.mrt.domain.model.Station
 object SanyingStaticData {
 
     const val LINE_COLOR_HEX: Int = 0xFF47C1E1.toInt()
+    const val LINE_DARK_COLOR_HEX: Int = 0xFF0277BD.toInt()
+    const val DIRECTION_FORWARD_COLOR_HEX: Int = 0xFF0288D1.toInt()
+    const val DIRECTION_REVERSE_COLOR_HEX: Int = 0xFFE65100.toInt()
     const val OPERATOR_CODE: String = "NTMC"
     const val LINE_ID: String = "LB"
     const val LINE_UID: String = "NTMC-LB"
+
+    /**
+     * 全線視野中心點與適當縮放層級。
+     */
+    val defaultCenter: GeoCoordinate = GeoCoordinate(24.9515, 121.3750)
+    const val DEFAULT_ZOOM: Double = 12.8
+
+    /**
+     * 三鶯線路線中繼設定。
+     */
+    val lineConfig: MrtLineConfig = MrtLineConfig(
+        lineId = LINE_ID,
+        operatorCode = OPERATOR_CODE,
+        lineUid = LINE_UID,
+        nameZh = "三鶯線",
+        colorHex = LINE_COLOR_HEX,
+        darkColorHex = LINE_DARK_COLOR_HEX,
+        forwardColorHex = DIRECTION_FORWARD_COLOR_HEX,
+        reverseColorHex = DIRECTION_REVERSE_COLOR_HEX,
+        forwardTerminalId = "LB12",
+        forwardTerminalName = "鶯桃福德",
+        forwardLabel = "往 鶯桃福德",
+        forwardShortLabel = "往福德",
+        reverseTerminalId = "LB01",
+        reverseTerminalName = "頂埔",
+        reverseLabel = "往 頂埔",
+        reverseShortLabel = "往頂埔",
+        defaultCenter = defaultCenter,
+        defaultZoom = DEFAULT_ZOOM
+    )
 
     /**
      * 三鶯線主線全線 12 座車站（LB01 頂埔 ～ LB12 鶯桃福德）。
@@ -22,6 +56,7 @@ object SanyingStaticData {
     val stations: List<Station> = listOf(
         Station(
             id = "LB01",
+            lineId = LINE_ID,
             sequence = 0,
             nameZh = "頂埔",
             nameEn = "Dingpu",
@@ -33,6 +68,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB02",
+            lineId = LINE_ID,
             sequence = 1,
             nameZh = "媽祖田",
             nameEn = "Mazutian",
@@ -43,6 +79,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB03",
+            lineId = LINE_ID,
             sequence = 2,
             nameZh = "長壽山",
             nameEn = "Changshoushan",
@@ -53,6 +90,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB04",
+            lineId = LINE_ID,
             sequence = 3,
             nameZh = "橫溪",
             nameEn = "Hengxi",
@@ -63,6 +101,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB05",
+            lineId = LINE_ID,
             sequence = 4,
             nameZh = "龍埔",
             subNameZh = "三峽廣行宮",
@@ -74,6 +113,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB06",
+            lineId = LINE_ID,
             sequence = 5,
             nameZh = "三峽",
             subNameZh = "國家教育研究院",
@@ -85,6 +125,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB07",
+            lineId = LINE_ID,
             sequence = 6,
             nameZh = "臺北大學",
             subNameZh = "恩主公醫院",
@@ -96,6 +137,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB08",
+            lineId = LINE_ID,
             sequence = 7,
             nameZh = "鶯歌車站",
             subNameZh = "新北市美術館",
@@ -108,6 +150,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB09",
+            lineId = LINE_ID,
             sequence = 8,
             nameZh = "陶瓷老街",
             nameEn = "Ceramics Old Street",
@@ -118,6 +161,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB10",
+            lineId = LINE_ID,
             sequence = 9,
             nameZh = "國華",
             nameEn = "Guohua",
@@ -128,6 +172,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB11",
+            lineId = LINE_ID,
             sequence = 10,
             nameZh = "永吉公園",
             nameEn = "Yongji Park",
@@ -138,6 +183,7 @@ object SanyingStaticData {
         ),
         Station(
             id = "LB12",
+            lineId = LINE_ID,
             sequence = 11,
             nameZh = "鶯桃福德",
             nameEn = "Yingtao Fude",
@@ -198,10 +244,4 @@ object SanyingStaticData {
         GeoCoordinate(24.96560, 121.33110),
         GeoCoordinate(24.96694, 121.33028)
     )
-
-    /**
-     * 全線視野中心點與適當縮放層級。
-     */
-    val defaultCenter: GeoCoordinate = GeoCoordinate(24.9515, 121.3750)
-    const val DEFAULT_ZOOM: Double = 12.8
 }

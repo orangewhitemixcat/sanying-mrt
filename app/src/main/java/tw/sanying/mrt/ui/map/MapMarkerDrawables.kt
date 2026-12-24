@@ -10,19 +10,43 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import tw.sanying.mrt.domain.model.Station
-import tw.sanying.mrt.domain.model.TrainDirection
+import kotlin.math.roundToInt
 
 /**
  * 使用原生 Canvas 動態繪製高解析度的 OpenStreetMap 車站與即時列車標記。
+ *
+ * - 車站與列車配色完全由路線設定傳入，無單一路線硬編碼。
+ * - 列車標記依航向角 5° 量化並透過 [LruCache] 快取 [Bitmap]，避免每秒輪詢重複配置記憶體與觸發 GC。
  */
 object MapMarkerDrawables {
 
-    private const val SANYING_BLUE = 0xFF47C1E1.toInt()
-    private const val SANYING_DARK_BLUE = 0xFF0277BD.toInt()
-    private const val DIRECTION_TO_FUDE = 0xFF0288D1.toInt()  // 往鶯桃福德：水藍深色
-    private const val DIRECTION_TO_DINGPU = 0xFFE65100.toInt() // 往頂埔：珊瑚橘
     private const val FAVORITE_GOLD = 0xFFFFB300.toInt()
+    private const val BEARING_STEP_DEGREES = 5
+    private const val MAX_TRAIN_CACHE_ENTRIES = 180
+
+    private data class TrainIconCacheKey(
+        val primaryColor: Int,
+        val quantizedBearing: Int,
+        val isAtStation: Boolean,
+        val densityDpi: Int
+    )
+
+    private val trainBitmapCache = LruCache<TrainIconCacheKey, Bitmap>(MAX_TRAIN_CACHE_ENTRIES)
+
+    /**
+     * 將任意航向角正規化至 [0, 360) 並量化到最近的 [stepDegrees] 倍數，以提高 Bitmap 快取命中率。
+     */
+    internal fun quantizeBearing(
+        bearingDegrees: Float,
+        stepDegrees: Int = BEARING_STEP_DEGREES
+    ): Int {
+        val step = stepDegrees.coerceAtLeast(1)
+        val normalized = ((bearingDegrees % 360f) + 360f) % 360f
+        val quantized = ((normalized / step).roundToInt() * step) % 360
+        return (quantized + 360) % 360
+    }
 
     /**
      * 繪製車站標記：圓點 + 站名標籤（選取狀態會高亮放大，收藏站顯示金色星點）。
@@ -30,6 +54,8 @@ object MapMarkerDrawables {
     fun createStationDrawable(
         context: Context,
         station: Station,
+        lineColorHex: Int,
+        lineDarkColorHex: Int,
         isSelected: Boolean,
         isFavorite: Boolean,
         isDarkMap: Boolean
@@ -63,14 +89,14 @@ object MapMarkerDrawables {
         val badgeRect = RectF(badgeLeft, 1f * density, badgeLeft + badgeWidth, badgeHeight)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = when {
-                isSelected -> SANYING_DARK_BLUE
+                isSelected -> lineDarkColorHex
                 isDarkMap -> 0xE61E293B.toInt()
                 else -> 0xF2FFFFFF.toInt()
             }
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isSelected) Color.WHITE else SANYING_BLUE
+            color = if (isSelected) Color.WHITE else lineColorHex
             style = Paint.Style.STROKE
             strokeWidth = 1.5f * density
         }
@@ -95,14 +121,14 @@ object MapMarkerDrawables {
         val dotCenterY = badgeHeight + gap + dotRadius
         if (isSelected) {
             val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0x5547C1E1
+                color = (lineColorHex and 0x00FFFFFF) or 0x55000000
                 style = Paint.Style.FILL
             }
             canvas.drawCircle(centerX, dotCenterY, dotRadius * 1.45f, haloPaint)
         }
 
         val outerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (station.transferInfo != null) SANYING_DARK_BLUE else SANYING_BLUE
+            color = if (station.transferInfo != null) lineDarkColorHex else lineColorHex
             style = Paint.Style.FILL
         }
         val innerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -117,25 +143,46 @@ object MapMarkerDrawables {
 
     /**
      * 繪製即時列車標記：含方向區分色、進站脈衝光環與依軌道切線旋轉的行駛方向箭頭。
+     * 透過 5° 角度量化與 [LruCache] 複用 [Bitmap]，顯著降低高頻更新時的記憶體配置。
      */
     fun createTrainDrawable(
         context: Context,
-        direction: TrainDirection,
+        primaryColor: Int,
         bearingDegrees: Float,
         isAtStation: Boolean
     ): Drawable {
-        val density = context.resources.displayMetrics.density
-        val sizePx = (44f * density).toInt()
+        val metrics = context.resources.displayMetrics
+        val quantizedBearing = quantizeBearing(bearingDegrees)
+        val cacheKey = TrainIconCacheKey(
+            primaryColor = primaryColor,
+            quantizedBearing = quantizedBearing,
+            isAtStation = isAtStation,
+            densityDpi = metrics.densityDpi
+        )
+
+        val bitmap = trainBitmapCache.get(cacheKey) ?: renderTrainBitmap(
+            density = metrics.density,
+            primaryColor = primaryColor,
+            bearingDegrees = quantizedBearing.toFloat(),
+            isAtStation = isAtStation
+        ).also { rendered ->
+            trainBitmapCache.put(cacheKey, rendered)
+        }
+
+        return BitmapDrawable(context.resources, bitmap)
+    }
+
+    private fun renderTrainBitmap(
+        density: Float,
+        primaryColor: Int,
+        bearingDegrees: Float,
+        isAtStation: Boolean
+    ): Bitmap {
+        val sizePx = (44f * density).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val cx = sizePx / 2f
         val cy = sizePx / 2f
-
-        val primaryColor = if (direction == TrainDirection.TO_YINGTAO_FUDE) {
-            DIRECTION_TO_FUDE
-        } else {
-            DIRECTION_TO_DINGPU
-        }
 
         // 外圈光暈（進站停靠時顯示更顯眼的提示環）
         val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -208,6 +255,6 @@ object MapMarkerDrawables {
         canvas.drawCircle(cx - 2.2f * density, cy + 2.2f * density, 1.1f * density, windowPaint)
         canvas.drawCircle(cx + 2.2f * density, cy + 2.2f * density, 1.1f * density, windowPaint)
 
-        return BitmapDrawable(context.resources, bitmap)
+        return bitmap
     }
 }

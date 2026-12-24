@@ -23,8 +23,10 @@ import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import tw.sanying.mrt.data.SanyingStaticData
 import tw.sanying.mrt.domain.model.GeoCoordinate
+import tw.sanying.mrt.domain.model.LineTrack
 import tw.sanying.mrt.domain.model.LiveTrain
 import tw.sanying.mrt.domain.model.MapTileStyle
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 
 /**
@@ -38,14 +40,15 @@ sealed interface MapCameraCommand {
 
 /**
  * 免 API Key 的 OpenStreetMap 互動地圖元件（osmdroid）：
- * - 繪製三鶯線水藍色實體軌道（外框光暈 + 主線）
- * - 顯示 12 座車站標記，點擊可查看即時電子看板
+ * - 支援繪製多條捷運路線軌道（每條線獨立外框光暈 + 專屬路線代表色）
+ * - 顯示各路線車站標記，點擊可查看即時電子看板
  * - 每秒平滑更新雙向即時列車位置與航向箭頭，不重建地圖避免閃爍
  */
 @Composable
 fun OsmTrainMap(
+    lines: List<MrtLineConfig>,
     stations: List<Station>,
-    trackPolyline: List<GeoCoordinate>,
+    tracks: List<LineTrack>,
     trains: List<LiveTrain>,
     selectedStationId: String?,
     favoriteStationIds: Set<String>,
@@ -58,6 +61,8 @@ fun OsmTrainMap(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val linesById = remember(lines) { lines.associateBy { it.lineId } }
+    val primaryLine = remember(lines) { lines.firstOrNull() ?: SanyingStaticData.lineConfig }
 
     // 保存可複用的 Overlay 參考，確保每秒更新列車時不造成閃爍與記憶體浪費
     val holder = remember { MapOverlayHolder() }
@@ -67,14 +72,14 @@ fun OsmTrainMap(
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            minZoomLevel = 11.0
+            minZoomLevel = 10.5
             maxZoomLevel = 19.0
             isTilesScaledToDpi = true
-            controller.setZoom(SanyingStaticData.DEFAULT_ZOOM)
+            controller.setZoom(primaryLine.defaultZoom)
             controller.setCenter(
                 GeoPoint(
-                    SanyingStaticData.defaultCenter.latitude,
-                    SanyingStaticData.defaultCenter.longitude
+                    primaryLine.defaultCenter.latitude,
+                    primaryLine.defaultCenter.longitude
                 )
             )
         }
@@ -126,47 +131,53 @@ fun OsmTrainMap(
         mapView.invalidate()
     }
 
-    // 更新三鶯線軌道折線
-    LaunchedEffect(trackPolyline, mapTileStyle) {
-        holder.trackCasing?.let { mapView.overlays.remove(it) }
-        holder.trackMain?.let { mapView.overlays.remove(it) }
+    // 更新所有路線軌道折線（支援單線或多線同時渲染）
+    LaunchedEffect(tracks, mapTileStyle) {
+        holder.trackOverlays.forEach { mapView.overlays.remove(it) }
+        holder.trackOverlays.clear()
 
-        val geoPoints = trackPolyline.map { GeoPoint(it.latitude, it.longitude) }
-        if (geoPoints.size >= 2) {
-            val casing = Polyline(mapView).apply {
-                setPoints(geoPoints)
-                outlinePaint.color = if (mapTileStyle == MapTileStyle.DARK_MUTED) {
-                    0xAA0F172A.toInt()
-                } else {
-                    0xE6FFFFFF.toInt()
-                }
-                outlinePaint.strokeWidth = 17f
-                outlinePaint.strokeCap = Paint.Cap.ROUND
-                outlinePaint.strokeJoin = Paint.Join.ROUND
-            }
-            val mainLine = Polyline(mapView).apply {
-                setPoints(geoPoints)
-                outlinePaint.color = SanyingStaticData.LINE_COLOR_HEX
-                outlinePaint.strokeWidth = 10.5f
-                outlinePaint.strokeCap = Paint.Cap.ROUND
-                outlinePaint.strokeJoin = Paint.Join.ROUND
-            }
-            holder.trackCasing = casing
-            holder.trackMain = mainLine
-            // 軌道置於底層（在車站與列車標記之下）
-            mapView.overlays.add(0, casing)
-            mapView.overlays.add(1, mainLine)
-            mapView.invalidate()
+        val casingColor = if (mapTileStyle == MapTileStyle.DARK_MUTED) {
+            0xAA0F172A.toInt()
+        } else {
+            0xE6FFFFFF.toInt()
         }
+
+        var insertIndex = 0
+        tracks.forEach { track ->
+            val geoPoints = track.polyline.map { GeoPoint(it.latitude, it.longitude) }
+            if (geoPoints.size >= 2) {
+                val casing = Polyline(mapView).apply {
+                    setPoints(geoPoints)
+                    outlinePaint.color = casingColor
+                    outlinePaint.strokeWidth = 17f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }
+                val mainLine = Polyline(mapView).apply {
+                    setPoints(geoPoints)
+                    outlinePaint.color = track.line.colorHex
+                    outlinePaint.strokeWidth = 10.5f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }
+                holder.trackOverlays.add(casing)
+                holder.trackOverlays.add(mainLine)
+                // 軌道置於底層（在車站與列車標記之下）
+                mapView.overlays.add(insertIndex++, casing)
+                mapView.overlays.add(insertIndex++, mainLine)
+            }
+        }
+        mapView.invalidate()
     }
 
-    // 更新 12 座車站標記
-    LaunchedEffect(stations, selectedStationId, favoriteStationIds, mapTileStyle) {
+    // 更新各路線車站標記
+    LaunchedEffect(stations, linesById, selectedStationId, favoriteStationIds, mapTileStyle) {
         holder.stationMarkers.values.forEach { mapView.overlays.remove(it) }
         holder.stationMarkers.clear()
 
         val isDark = mapTileStyle == MapTileStyle.DARK_MUTED
         stations.forEach { station ->
+            val line = linesById[station.lineId] ?: primaryLine
             val isSelected = station.id == selectedStationId
             val isFav = favoriteStationIds.contains(station.id)
             val marker = Marker(mapView).apply {
@@ -175,6 +186,8 @@ fun OsmTrainMap(
                 icon = MapMarkerDrawables.createStationDrawable(
                     context = context,
                     station = station,
+                    lineColorHex = line.colorHex,
+                    lineDarkColorHex = line.darkColorHex,
                     isSelected = isSelected,
                     isFavorite = isFav,
                     isDarkMap = isDark
@@ -194,8 +207,8 @@ fun OsmTrainMap(
         mapView.invalidate()
     }
 
-    // 高頻平滑更新即時列車標記（直接複用既有 Marker 實例）
-    LaunchedEffect(trains) {
+    // 高頻平滑更新即時列車標記（直接複用既有 Marker 實例與快取的列車 Bitmap）
+    LaunchedEffect(trains, linesById) {
         val activeIds = trains.map { it.id }.toSet()
         // 移除不再存在的列車標記
         val staleIds = holder.trainMarkers.keys.filter { it !in activeIds }
@@ -204,17 +217,19 @@ fun OsmTrainMap(
         }
 
         trains.forEach { train ->
+            val line = linesById[train.lineId] ?: primaryLine
             val existing = holder.trainMarkers[train.id]
             val drawable = MapMarkerDrawables.createTrainDrawable(
                 context = context,
-                direction = train.direction,
+                primaryColor = line.directionColorHex(train.direction),
                 bearingDegrees = train.bearingDegrees,
                 isAtStation = train.isAtStation
             )
+            val markerTitle = "${train.directionLabel()} · ${train.statusSummary()}"
             if (existing != null) {
                 existing.position = GeoPoint(train.coordinate.latitude, train.coordinate.longitude)
                 existing.icon = drawable
-                existing.title = "${train.direction.label} · ${train.statusSummary()}"
+                existing.title = markerTitle
                 existing.setOnMarkerClickListener { _, _ ->
                     onTrainClick(train)
                     true
@@ -224,7 +239,7 @@ fun OsmTrainMap(
                     position = GeoPoint(train.coordinate.latitude, train.coordinate.longitude)
                     icon = drawable
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                    title = "${train.direction.label} · ${train.statusSummary()}"
+                    title = markerTitle
                     setOnMarkerClickListener { _, _ ->
                         onTrainClick(train)
                         true
@@ -250,8 +265,8 @@ fun OsmTrainMap(
                     mapView.zoomToBoundingBox(BoundingBox(north, east, south, west), true, 64)
                 } else {
                     mapView.controller.animateTo(
-                        GeoPoint(SanyingStaticData.defaultCenter.latitude, SanyingStaticData.defaultCenter.longitude),
-                        SanyingStaticData.DEFAULT_ZOOM,
+                        GeoPoint(primaryLine.defaultCenter.latitude, primaryLine.defaultCenter.longitude),
+                        primaryLine.defaultZoom,
                         450L
                     )
                 }
@@ -279,8 +294,7 @@ fun OsmTrainMap(
 }
 
 private class MapOverlayHolder {
-    var trackCasing: Polyline? = null
-    var trackMain: Polyline? = null
+    val trackOverlays: MutableList<Polyline> = mutableListOf()
     var myLocationOverlay: MyLocationNewOverlay? = null
     val stationMarkers: MutableMap<String, Marker> = mutableMapOf()
     val trainMarkers: MutableMap<String, Marker> = mutableMapOf()
