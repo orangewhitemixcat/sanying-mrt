@@ -130,7 +130,7 @@ class TrackGeometry(
         val lon = p1.longitude + (p2.longitude - p1.longitude) * t
 
         val rawBearing = bearingDegrees(p1, p2)
-        val directedBearing = if (direction == TrainDirection.TO_YINGTAO_FUDE) {
+        val directedBearing = if (direction == TrainDirection.FORWARD) {
             rawBearing
         } else {
             (rawBearing + 180f) % 360f

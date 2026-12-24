@@ -12,20 +12,21 @@ import okhttp3.Request
 import tw.sanying.mrt.data.SanyingStaticData
 import tw.sanying.mrt.domain.TrackGeometry
 import tw.sanying.mrt.domain.model.GeoCoordinate
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 import tw.sanying.mrt.domain.model.StationArrival
-import tw.sanying.mrt.domain.model.TrainDirection
 import java.io.IOException
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /**
- * 交通部 TDX（運輸資料流通服務平臺）API 客戶端。
+ * 交通部 TDX（運輸資料流通服務平臺）API 客戶端（支援任意捷運路線設定 [MrtLineConfig]）。
  * - OIDC Client Credentials 自動換發與快取 Access Token
  * - 內建請求節流保護（避免觸發免費會員 HTTP 429 限制）
- * - 支援三鶯線 LiveBoard、StationTimeTable（官方時刻表降級推估）、Station、Shape 與 S2STravelTime
+ * - 支援 LiveBoard、StationTimeTable（含跨午夜營運日正規化）、Station、Shape 與雙向順序相容的 S2STravelTime
  */
 class TdxApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -87,38 +88,43 @@ class TdxApiClient(
     }
 
     /**
-     * 取得三鶯線即時電子看板資料（LiveBoard）。
+     * 取得指定路線的即時電子看板資料（LiveBoard）。
      */
     suspend fun fetchLiveBoard(
         clientId: String,
-        clientSecret: String
+        clientSecret: String,
+        line: MrtLineConfig = SanyingStaticData.lineConfig
     ): Map<String, List<StationArrival>> {
         val token = getAccessToken(clientId, clientSecret)
-        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/LiveBoard/${SanyingStaticData.OPERATOR_CODE}?\$format=JSON"
+        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/LiveBoard/${line.operatorCode}?\$format=JSON"
         val body = executeAuthorizedGet(url, token)
         val items = json.decodeFromString<List<TdxLiveBoardItem>>(body)
         val now = System.currentTimeMillis()
+        val targetLineId = line.lineId.uppercase()
 
-        val sanyingItems = items.filter { item ->
-            val lineId = (item.lineId ?: item.lineNo).orEmpty().uppercase()
+        val lineItems = items.filter { item ->
+            val itemLineId = (item.lineId ?: item.lineNo).orEmpty().uppercase()
             val stationId = item.stationId.uppercase()
-            lineId == SanyingStaticData.LINE_ID || stationId.startsWith(SanyingStaticData.LINE_ID)
+            itemLineId == targetLineId || stationId.startsWith(targetLineId)
         }
 
-        val arrivals = sanyingItems.mapNotNull { item ->
+        val arrivals = lineItems.mapNotNull { item ->
             val estSeconds = item.resolvedEstimateSeconds() ?: return@mapNotNull null
+            val stationId = item.stationId.uppercase()
             val destName = item.destinationStationName?.zhTw
                 ?.takeIf { it.isNotBlank() }
                 ?: item.tripHeadSign
                 ?: ""
-            val direction = TrainDirection.fromDestinationOrCode(
+            val direction = line.resolveDirection(
+                stationId = stationId,
                 destinationStationId = item.resolvedDestinationId(),
                 destinationName = destName
             )
             StationArrival(
-                stationId = item.stationId.uppercase(),
+                stationId = stationId,
+                lineId = line.lineId,
                 direction = direction,
-                destinationName = destName.ifBlank { direction.destinationName },
+                destinationName = destName.ifBlank { line.terminalName(direction) },
                 estimateSeconds = estSeconds.coerceAtLeast(0),
                 serviceStatus = item.serviceStatus ?: 0,
                 updatedAtMillis = now
@@ -131,73 +137,79 @@ class TdxApiClient(
     }
 
     /**
-     * 取得三鶯線官方全線車站時刻表（StationTimeTable）。
+     * 取得指定路線的官方全線車站時刻表（StationTimeTable）。
      */
     suspend fun fetchStationTimeTables(
         clientId: String,
-        clientSecret: String
+        clientSecret: String,
+        line: MrtLineConfig = SanyingStaticData.lineConfig
     ): List<TdxStationTimeTableItem> {
         val token = getAccessToken(clientId, clientSecret)
-        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/StationTimeTable/${SanyingStaticData.OPERATOR_CODE}?\$filter=LineID%20eq%20'${SanyingStaticData.LINE_ID}'&\$format=JSON"
+        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/StationTimeTable/${line.operatorCode}?\$filter=LineID%20eq%20'${line.lineId}'&\$format=JSON"
         val body = executeAuthorizedGet(url, token)
         return json.decodeFromString<List<TdxStationTimeTableItem>>(body)
     }
 
     /**
-     * 取得三鶯線官方高精度軌道幾何折線（Shape API，支援 4 段 MULTILINESTRING 自動接龍）。
+     * 取得指定路線的官方高精度軌道幾何折線（Shape API，支援多段 MULTILINESTRING 自動接龍）。
      */
     suspend fun fetchLineShape(
         clientId: String,
-        clientSecret: String
+        clientSecret: String,
+        line: MrtLineConfig = SanyingStaticData.lineConfig
     ): List<GeoCoordinate> {
         val token = getAccessToken(clientId, clientSecret)
-        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/Shape/${SanyingStaticData.OPERATOR_CODE}?\$format=JSON"
+        val url = "$BASE_API_URL/api/basic/v2/Rail/Metro/Shape/${line.operatorCode}?\$format=JSON"
         val body = executeAuthorizedGet(url, token)
         val items = json.decodeFromString<List<TdxShapeItem>>(body)
+        val targetLineId = line.lineId.uppercase()
+        val targetLineUid = line.lineUid.uppercase()
 
         val target = items.firstOrNull { item ->
-            val lineId = (item.lineId ?: item.lineNo).orEmpty().uppercase()
-            val lineUid = item.lineUid.orEmpty().uppercase()
-            lineId == SanyingStaticData.LINE_ID || lineUid == SanyingStaticData.LINE_UID
+            val itemLineId = (item.lineId ?: item.lineNo).orEmpty().uppercase()
+            val itemLineUid = item.lineUid.orEmpty().uppercase()
+            itemLineId == targetLineId || itemLineUid == targetLineUid
         } ?: return emptyList()
 
         return TrackGeometry.parseWktLineString(target.geometry)
     }
 
     /**
-     * 取得最新三鶯線官方車站經緯度與站間行駛秒數，並與內建站點中繼資料合併。
+     * 取得指定路線最新官方車站經緯度與站間行駛秒數，並與內建站點中繼資料合併。
+     * 支援順行（如 LB01->LB02）或逆行（如 BL23->BL22）排列的 S2STravelTime 回傳結構。
      */
     suspend fun fetchMergedStations(
         clientId: String,
         clientSecret: String,
+        line: MrtLineConfig = SanyingStaticData.lineConfig,
         fallbackStations: List<Station> = SanyingStaticData.stations
     ): List<Station> {
         val token = getAccessToken(clientId, clientSecret)
-        val stUrl = "$BASE_API_URL/api/basic/v2/Rail/Metro/Station/${SanyingStaticData.OPERATOR_CODE}?\$format=JSON"
+        val stUrl = "$BASE_API_URL/api/basic/v2/Rail/Metro/Station/${line.operatorCode}?\$format=JSON"
         val stBody = executeAuthorizedGet(stUrl, token)
         val stItems = json.decodeFromString<List<TdxStationItem>>(stBody)
         val apiById = stItems.associateBy { it.stationId.uppercase() }
 
         // 同步取得官方站間行駛秒數（失敗不影響主流程）
-        val runTimeByFromStation: Map<String, Int> = runCatching {
-            val s2sUrl = "$BASE_API_URL/api/basic/v2/Rail/Metro/S2STravelTime/${SanyingStaticData.OPERATOR_CODE}?\$filter=LineID%20eq%20'${SanyingStaticData.LINE_ID}'&\$format=JSON"
+        val runTimeByLowerStation: Map<String, Int> = runCatching {
+            val s2sUrl = "$BASE_API_URL/api/basic/v2/Rail/Metro/S2STravelTime/${line.operatorCode}?\$filter=LineID%20eq%20'${line.lineId}'&\$format=JSON"
             val s2sBody = executeAuthorizedGet(s2sUrl, token)
             val s2sItems = json.decodeFromString<List<TdxS2STravelTimeItem>>(s2sBody)
-            s2sItems.firstOrNull()?.travelTimes
-                ?.filter { it.runTime > 0 }
-                ?.associate { it.fromStationId.uppercase() to it.runTime }
-                .orEmpty()
+            resolveRunTimesByLowerStation(
+                travelSegments = s2sItems.flatMap { it.travelTimes },
+                stations = fallbackStations
+            )
         }.getOrDefault(emptyMap())
 
         return fallbackStations.map { base ->
-            val remote = apiById[base.id]
+            val remote = apiById[base.id.uppercase()]
             val pos = remote?.stationPosition
             val coord = if (pos != null && pos.lat in 24.0..26.0 && pos.lon in 120.5..122.0) {
                 GeoCoordinate(latitude = pos.lat, longitude = pos.lon)
             } else {
                 base.coordinate
             }
-            val officialRunTime = runTimeByFromStation[base.id] ?: base.travelSecondsToNext
+            val officialRunTime = runTimeByLowerStation[base.id.uppercase()] ?: base.travelSecondsToNext
             base.copy(
                 coordinate = coord,
                 travelSecondsToNext = officialRunTime
@@ -206,20 +218,24 @@ class TdxApiClient(
     }
 
     /**
-     * 測試 TDX 金鑰是否有效，並回報三鶯線各 API 端點狀態。
+     * 測試 TDX 金鑰是否有效，並回報目標路線各 API 端點狀態。
      */
-    suspend fun testConnection(clientId: String, clientSecret: String): Result<String> {
+    suspend fun testConnection(
+        clientId: String,
+        clientSecret: String,
+        line: MrtLineConfig = SanyingStaticData.lineConfig
+    ): Result<String> {
         return runCatching {
-            val liveBoard = fetchLiveBoard(clientId, clientSecret)
+            val liveBoard = fetchLiveBoard(clientId, clientSecret, line)
             val liveCount = liveBoard.values.sumOf { it.size }
             if (liveCount > 0) {
-                "連線成功！已取得 ${liveBoard.size} 站、共 $liveCount 筆三鶯線即時電子看板資料。"
+                "連線成功！已取得 ${liveBoard.size} 站、共 $liveCount 筆${line.nameZh}即時電子看板資料。"
             } else {
-                val timetables = fetchStationTimeTables(clientId, clientSecret)
+                val timetables = fetchStationTimeTables(clientId, clientSecret, line)
                 if (timetables.isNotEmpty()) {
-                    "連線成功！TDX 金鑰有效（目前 TDX 尚未釋出三鶯線即時看板，已自動載入 ${timetables.size} 份官方時刻表即時推估）。"
+                    "連線成功！TDX 金鑰有效（目前 TDX 尚未釋出${line.nameZh}即時看板，已自動載入 ${timetables.size} 份官方時刻表即時推估）。"
                 } else {
-                    "連線成功！TDX 金鑰有效，但目前無三鶯線營運班次資料。"
+                    "連線成功！TDX 金鑰有效，但目前無${line.nameZh}營運班次資料。"
                 }
             }
         }
@@ -260,67 +276,112 @@ class TdxApiClient(
             "https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token"
         private const val BASE_API_URL = "https://tdx.transportdata.tw"
         private const val MIN_REQUEST_INTERVAL_MS = 380L
+        private const val SECONDS_PER_DAY = 86_400
+        private const val SERVICE_DAY_CUTOFF_HOUR = 4
         private val TAIPEI_ZONE: ZoneId = ZoneId.of("Asia/Taipei")
 
         /**
+         * 將 TDX S2STravelTime 區間秒數對齊至「較小站序站點」的 [Station.travelSecondsToNext]，
+         * 無論 TDX 回傳順行（LB01->LB02）或逆行（BL23->BL22）都能正確對應。
+         */
+        internal fun resolveRunTimesByLowerStation(
+            travelSegments: List<TdxTravelSegment>,
+            stations: List<Station>
+        ): Map<String, Int> {
+            val stationById = stations.associateBy { it.id.uppercase() }
+            val result = mutableMapOf<String, Int>()
+            for (seg in travelSegments) {
+                if (seg.runTime <= 0) continue
+                val from = stationById[seg.fromStationId.uppercase()] ?: continue
+                val to = stationById[seg.toStationId.uppercase()] ?: continue
+                if (abs(from.sequence - to.sequence) != 1) continue
+                val lowerId = if (from.sequence < to.sequence) from.id.uppercase() else to.id.uppercase()
+                result.putIfAbsent(lowerId, seg.runTime)
+            }
+            return result
+        }
+
+        /**
          * 根據 TDX 官方 StationTimeTable 與當下台北時間，算出各站雙向最近 2 班車的預估倒數秒數。
+         *
+         * 營運日正規化（以凌晨 04:00 為界）：
+         * - 00:00~03:59 的跨午夜末班車（無論 TDX 寫成 00:15 或 24:15）均映射至 24:00~27:59，
+         *   避免 23:50 時漏算跨夜班次，或 05:30 時誤將凌晨末班車排到首班車之前。
+         * - 當下時間若在 00:00~03:59，會自動比對「前一個營運日（昨日星期）」的班表。
          */
         fun computeArrivalsFromTimetables(
             timetables: List<TdxStationTimeTableItem>,
+            line: MrtLineConfig = SanyingStaticData.lineConfig,
             nowMillis: Long = System.currentTimeMillis()
         ): Map<String, List<StationArrival>> {
             if (timetables.isEmpty()) return emptyMap()
             val zonedNow = Instant.ofEpochMilli(nowMillis).atZone(TAIPEI_ZONE)
-            val dayOfWeek = zonedNow.dayOfWeek
-            val nowSecOfDay = zonedNow.hour * 3600 + zonedNow.minute * 60 + zonedNow.second
+            val isPostMidnightService = zonedNow.hour < SERVICE_DAY_CUTOFF_HOUR
+            val serviceDayOfWeek = if (isPostMidnightService) {
+                zonedNow.dayOfWeek.minus(1)
+            } else {
+                zonedNow.dayOfWeek
+            }
+            val rawNowSec = zonedNow.hour * 3600 + zonedNow.minute * 60 + zonedNow.second
+            val serviceNowSec = rawNowSec + if (isPostMidnightService) SECONDS_PER_DAY else 0
 
             val result = mutableMapOf<String, MutableList<StationArrival>>()
 
             val groupedByStationAndDir = timetables.groupBy { item ->
+                val stationId = item.stationId.uppercase()
                 val destName = item.destinationStationName?.zhTw.orEmpty()
-                val dir = TrainDirection.fromDestinationOrCode(
+                val dir = line.resolveDirection(
+                    stationId = stationId,
                     destinationStationId = item.resolvedDestinationId(),
                     destinationName = destName
                 )
-                item.stationId.uppercase() to dir
+                stationId to dir
             }
 
             for ((key, candidates) in groupedByStationAndDir) {
                 val (stationId, direction) = key
-                // 優先挑選符合今日星期幾的班表（平日或假日）
-                val matchedTable = candidates.firstOrNull { matchesDayOfWeek(it.serviceDay, dayOfWeek) }
-                    ?: candidates.first()
+                // 優先挑選所有符合當下營運日（星期幾）的班表（支援同方向全程車＋區間車）
+                val matchedTables = candidates.filter { matchesDayOfWeek(it.serviceDay, serviceDayOfWeek) }
+                    .ifEmpty { listOf(candidates.first()) }
 
-                val upcomingSeconds = matchedTable.timetables.mapNotNull { entry ->
-                    val timeStr = entry.arrivalTime ?: entry.departureTime ?: return@mapNotNull null
-                    parseTimeToSecondsOfDay(timeStr)
-                }.sorted()
+                val scheduledTrains = matchedTables.flatMap { table ->
+                    val destName = table.destinationStationName?.zhTw
+                        ?.takeIf { it.isNotBlank() }
+                        ?: line.terminalName(direction)
+                    table.timetables.mapNotNull { entry ->
+                        val timeStr = entry.arrivalTime ?: entry.departureTime ?: return@mapNotNull null
+                        val sec = parseServiceDaySeconds(timeStr) ?: return@mapNotNull null
+                        sec to destName
+                    }
+                }.sortedBy { it.first }
 
-                if (upcomingSeconds.isEmpty()) continue
+                if (scheduledTrains.isEmpty()) continue
 
                 // 找出即將到站（允許剛到站 25 秒內視為進站中）的最近 2 班
-                val nextTwo = upcomingSeconds
-                    .filter { it >= nowSecOfDay - 25 }
+                val nextTwo = scheduledTrains
+                    .filter { (arrivalSec, _) -> arrivalSec >= serviceNowSec - 25 }
                     .take(2)
 
                 val list = result.getOrPut(stationId) { mutableListOf() }
                 if (nextTwo.isNotEmpty()) {
-                    nextTwo.forEach { arrivalSec ->
+                    nextTwo.forEach { (arrivalSec, destName) ->
                         list += StationArrival(
                             stationId = stationId,
+                            lineId = line.lineId,
                             direction = direction,
-                            destinationName = direction.destinationName,
-                            estimateSeconds = (arrivalSec - nowSecOfDay).coerceAtLeast(0),
+                            destinationName = destName,
+                            estimateSeconds = (arrivalSec - serviceNowSec).coerceAtLeast(0),
                             serviceStatus = 0,
                             updatedAtMillis = nowMillis
                         )
                     }
                 } else {
-                    // 末班車已過（例如凌晨 00:30 ~ 05:30）
+                    // 末班車已過（例如凌晨 00:30 ~ 03:59）
                     list += StationArrival(
                         stationId = stationId,
+                        lineId = line.lineId,
                         direction = direction,
-                        destinationName = direction.destinationName,
+                        destinationName = line.terminalName(direction),
                         estimateSeconds = 0,
                         serviceStatus = 3,
                         updatedAtMillis = nowMillis
@@ -344,13 +405,15 @@ class TdxApiClient(
             }
         }
 
-        private fun parseTimeToSecondsOfDay(hhmm: String): Int? {
+        internal fun parseServiceDaySeconds(hhmm: String): Int? {
             val parts = hhmm.trim().split(":")
             if (parts.size < 2) return null
             val h = parts[0].toIntOrNull() ?: return null
             val m = parts[1].toIntOrNull() ?: return null
             val s = parts.getOrNull(2)?.toIntOrNull() ?: 0
-            return h * 3600 + m * 60 + s
+            if (h < 0 || m !in 0..59 || s !in 0..59) return null
+            val rawSec = h * 3600 + m * 60 + s
+            return if (h < SERVICE_DAY_CUTOFF_HOUR) rawSec + SECONDS_PER_DAY else rawSec
         }
     }
 }

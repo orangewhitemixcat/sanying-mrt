@@ -17,11 +17,13 @@ import tw.sanying.mrt.data.UserPreferences
 import tw.sanying.mrt.data.UserPreferencesRepository
 import tw.sanying.mrt.domain.TrainPositionInterpolator
 import tw.sanying.mrt.domain.model.DataSourceMode
-import tw.sanying.mrt.domain.model.GeoCoordinate
+import tw.sanying.mrt.domain.model.LineTrack
 import tw.sanying.mrt.domain.model.LiveTrain
 import tw.sanying.mrt.domain.model.MapTileStyle
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 import tw.sanying.mrt.domain.model.StationArrival
+import tw.sanying.mrt.domain.model.TransitSnapshot
 import tw.sanying.mrt.ui.map.MapCameraCommand
 
 enum class MainTab {
@@ -30,8 +32,11 @@ enum class MainTab {
 }
 
 data class MainUiState(
+    val lines: List<MrtLineConfig> = listOf(SanyingStaticData.lineConfig),
     val stations: List<Station> = SanyingStaticData.stations,
-    val trackPolyline: List<GeoCoordinate> = SanyingStaticData.fallbackTrackPolyline,
+    val tracks: List<LineTrack> = listOf(
+        LineTrack(SanyingStaticData.lineConfig, SanyingStaticData.fallbackTrackPolyline)
+    ),
     val arrivalsByStation: Map<String, List<StationArrival>> = emptyMap(),
     val trains: List<LiveTrain> = emptyList(),
     val selectedStationId: String? = null,
@@ -46,6 +51,12 @@ data class MainUiState(
     val connectionTestMessage: String? = null,
     val cameraCommand: Pair<Long, MapCameraCommand>? = null
 ) {
+    val primaryLine: MrtLineConfig
+        get() = lines.firstOrNull() ?: SanyingStaticData.lineConfig
+
+    val linesById: Map<String, MrtLineConfig>
+        get() = lines.associateBy { it.lineId }
+
     val selectedStation: Station?
         get() = stations.firstOrNull { it.id == selectedStationId }
 }
@@ -103,8 +114,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * 每秒平滑更新迴圈：
-     * - 模擬模式：即時重算高擬真物理位置與各站倒數秒數
-     * - TDX 即時模式：在兩次 API 輪詢之間沿軌道折線順暢推進列車並倒數秒數
+     * - 模擬模式：重用快取軌道幾何即時重算物理位置與各站倒數秒數
+     * - TDX 即時模式：在兩次 API 輪詢之間沿各線軌道折線順暢推進列車並倒數秒數
      */
     private fun startSmoothTickLoop() {
         animationJob?.cancel()
@@ -116,11 +127,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val snapshot = transitRepo.fetchSnapshot(current.preferences)
                     applySnapshot(snapshot, keepSelection = true)
                 } else if (current.trains.isNotEmpty()) {
-                    val geometry = transitRepo.currentTrackGeometry()
+                    val geometriesByLine = transitRepo.currentTrackGeometries()
                     val advancedTrains = TrainPositionInterpolator.advanceTrainsSmoothly(
                         trains = current.trains,
                         stations = current.stations,
-                        trackGeometry = geometry,
+                        geometriesByLine = geometriesByLine,
                         deltaSeconds = 1.0
                     )
                     val tickedArrivals = current.arrivalsByStation.mapValues { (_, list) ->
@@ -159,7 +170,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun applySnapshot(
-        snapshot: tw.sanying.mrt.domain.model.TransitSnapshot,
+        snapshot: TransitSnapshot,
         keepSelection: Boolean
     ) {
         _uiState.update { current ->
@@ -167,8 +178,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 current.selectedTrain?.let { sel -> snapshot.trains.firstOrNull { it.id == sel.id } }
             } else null
             current.copy(
+                lines = snapshot.lines,
                 stations = snapshot.stations,
-                trackPolyline = snapshot.trackPolyline,
+                tracks = snapshot.tracks,
                 arrivalsByStation = snapshot.arrivalsByStation,
                 trains = snapshot.trains,
                 lastUpdatedMillis = snapshot.updatedAtMillis,

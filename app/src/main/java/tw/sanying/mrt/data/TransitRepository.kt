@@ -6,37 +6,46 @@ import tw.sanying.mrt.domain.TrackGeometry
 import tw.sanying.mrt.domain.TrainPositionInterpolator
 import tw.sanying.mrt.domain.model.DataSourceMode
 import tw.sanying.mrt.domain.model.GeoCoordinate
+import tw.sanying.mrt.domain.model.LineTrack
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
+import tw.sanying.mrt.domain.model.StationArrival
 import tw.sanying.mrt.domain.model.TransitSnapshot
 
 /**
  * 整合模擬即時資料與交通部 TDX 真實 API 的資料儲存庫。
  *
- * 在 TDX 模式下：
- * 1. 自動下載快取官方車站精確座標、站間行駛秒數與 749 點高精度軌道折線。
- * 2. 優先採用 TDX LiveBoard 即時電子看板；若 TDX 尚未釋出三鶯線 LB 即時看板，
- *    自動以同一組 TDX 金鑰下載官方平／假日 StationTimeTable 即時推估此刻運行班次與列車位置。
+ * - 模擬模式：直接重用 [SimulatedTransitProvider.trackGeometry]，避免每秒重複建立幾何投影物件。
+ * - TDX 模式：自動下載並快取官方車站座標、站間行駛秒數、高精度軌道與 [TrackGeometry]；
+ *   優先採用 TDX LiveBoard，若無即時看板則降級使用官方平／假日 StationTimeTable 即時推估。
  */
 class TransitRepository(
+    private val lineConfig: MrtLineConfig = SanyingStaticData.lineConfig,
+    private val fallbackStations: List<Station> = SanyingStaticData.stations,
+    private val fallbackTrackPolyline: List<GeoCoordinate> = SanyingStaticData.fallbackTrackPolyline,
     private val tdxApiClient: TdxApiClient = TdxApiClient(),
-    private val simulatedProvider: SimulatedTransitProvider = SimulatedTransitProvider()
+    private val simulatedProvider: SimulatedTransitProvider = SimulatedTransitProvider(
+        lineConfig = lineConfig,
+        stations = fallbackStations,
+        trackPolyline = fallbackTrackPolyline
+    )
 ) {
     private var cachedTdxStations: List<Station>? = null
     private var cachedTdxTrack: List<GeoCoordinate>? = null
+    private var cachedTdxGeometry: TrackGeometry? = null
     private var cachedTdxTimeTables: List<TdxStationTimeTableItem>? = null
-    private var cachedTrackGeometry: TrackGeometry = TrackGeometry(
-        SanyingStaticData.fallbackTrackPolyline,
-        SanyingStaticData.stations
+
+    private var activeGeometriesByLine: Map<String, TrackGeometry> = mapOf(
+        lineConfig.lineId to simulatedProvider.trackGeometry
     )
 
-    fun currentTrackGeometry(): TrackGeometry = cachedTrackGeometry
+    fun currentTrackGeometries(): Map<String, TrackGeometry> = activeGeometriesByLine
 
     suspend fun fetchSnapshot(prefs: UserPreferences): TransitSnapshot {
         if (prefs.dataSourceMode == DataSourceMode.SIMULATED) {
-            cachedTrackGeometry = TrackGeometry(
-                SanyingStaticData.fallbackTrackPolyline,
-                SanyingStaticData.stations
-            )
+            if (activeGeometriesByLine[lineConfig.lineId] !== simulatedProvider.trackGeometry) {
+                activeGeometriesByLine = mapOf(lineConfig.lineId to simulatedProvider.trackGeometry)
+            }
             return simulatedProvider.generateSnapshot()
         }
 
@@ -51,57 +60,69 @@ class TransitRepository(
 
         return try {
             val stations = cachedTdxStations ?: runCatching {
-                tdxApiClient.fetchMergedStations(clientId, clientSecret)
-            }.getOrDefault(SanyingStaticData.stations).also {
+                tdxApiClient.fetchMergedStations(
+                    clientId = clientId,
+                    clientSecret = clientSecret,
+                    line = lineConfig,
+                    fallbackStations = fallbackStations
+                )
+            }.getOrDefault(fallbackStations).also {
                 cachedTdxStations = it
+                cachedTdxGeometry = null
             }
 
             val track = cachedTdxTrack ?: runCatching {
-                tdxApiClient.fetchLineShape(clientId, clientSecret)
+                tdxApiClient.fetchLineShape(clientId, clientSecret, lineConfig)
             }.getOrDefault(emptyList()).takeIf { it.size >= 10 }
-                ?.also { cachedTdxTrack = it }
-                ?: SanyingStaticData.fallbackTrackPolyline
+                ?.also {
+                    cachedTdxTrack = it
+                    cachedTdxGeometry = null
+                }
+                ?: fallbackTrackPolyline
 
-            val geometry = TrackGeometry(track, stations)
-            cachedTrackGeometry = geometry
+            val geometry = cachedTdxGeometry ?: TrackGeometry(track, stations).also {
+                cachedTdxGeometry = it
+            }
+            activeGeometriesByLine = mapOf(lineConfig.lineId to geometry)
 
-            val liveArrivals = tdxApiClient.fetchLiveBoard(clientId, clientSecret)
+            val liveArrivals = tdxApiClient.fetchLiveBoard(clientId, clientSecret, lineConfig)
             val now = System.currentTimeMillis()
 
             val (effectiveArrivals, infoMessage) = if (liveArrivals.isNotEmpty()) {
                 liveArrivals to null
             } else {
-                // TDX 目前 LiveBoard/NTMC 僅含環狀線，自動降級使用 TDX 官方三鶯線時刻表即時推估
                 val tables = cachedTdxTimeTables ?: runCatching {
-                    tdxApiClient.fetchStationTimeTables(clientId, clientSecret)
+                    tdxApiClient.fetchStationTimeTables(clientId, clientSecret, lineConfig)
                 }.getOrDefault(emptyList()).also {
                     if (it.isNotEmpty()) cachedTdxTimeTables = it
                 }
 
                 if (tables.isNotEmpty()) {
-                    val computed = TdxApiClient.computeArrivalsFromTimetables(tables, now)
+                    val computed = TdxApiClient.computeArrivalsFromTimetables(tables, lineConfig, now)
                     val isAfterHours = computed.values.flatten().all { it.serviceStatus == 3 }
                     val msg = if (isAfterHours) {
                         "目前為非營運時段（末班車已過），已連線 TDX 官方時刻表與高精度軌道。"
                     } else {
-                        "TDX 尚未開放三鶯線即時看板，已自動改用 TDX 官方時刻表與高精度軌道即時推估。"
+                        "TDX 尚未開放${lineConfig.nameZh}即時看板，已自動改用 TDX 官方時刻表與高精度軌道即時推估。"
                     }
                     computed to msg
                 } else {
-                    emptyMap<String, List<tw.sanying.mrt.domain.model.StationArrival>>() to
-                        "TDX 目前回傳 0 筆三鶯線班次資料（可能為平臺維護中）。"
+                    emptyMap<String, List<StationArrival>>() to
+                        "TDX 目前回傳 0 筆${lineConfig.nameZh}班次資料（可能為平臺維護中）。"
                 }
             }
 
             val trains = TrainPositionInterpolator.inferTrainsFromLiveBoard(
+                line = lineConfig,
                 stations = stations,
                 trackGeometry = geometry,
                 arrivalsByStation = effectiveArrivals
             )
 
             TransitSnapshot(
+                lines = listOf(lineConfig),
                 stations = stations,
-                trackPolyline = geometry.points,
+                tracks = listOf(LineTrack(lineConfig, geometry.points)),
                 arrivalsByStation = effectiveArrivals,
                 trains = trains,
                 updatedAtMillis = now,
@@ -110,8 +131,9 @@ class TransitRepository(
             )
         } catch (e: Exception) {
             TransitSnapshot(
-                stations = cachedTdxStations ?: SanyingStaticData.stations,
-                trackPolyline = cachedTdxTrack ?: SanyingStaticData.fallbackTrackPolyline,
+                lines = listOf(lineConfig),
+                stations = cachedTdxStations ?: fallbackStations,
+                tracks = listOf(LineTrack(lineConfig, cachedTdxTrack ?: fallbackTrackPolyline)),
                 arrivalsByStation = emptyMap(),
                 trains = emptyList(),
                 updatedAtMillis = System.currentTimeMillis(),
@@ -122,6 +144,6 @@ class TransitRepository(
     }
 
     suspend fun testTdxConnection(clientId: String, clientSecret: String): Result<String> {
-        return tdxApiClient.testConnection(clientId, clientSecret)
+        return tdxApiClient.testConnection(clientId, clientSecret, lineConfig)
     }
 }

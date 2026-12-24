@@ -26,8 +26,12 @@ data class UserPreferences(
 
 /**
  * 使用 Jetpack DataStore 本機儲存使用者設定與收藏車站。
+ * TDX Client Secret 透過 Android Keystore ([SecretCipher]) 加密後再寫入磁碟。
  */
-class UserPreferencesRepository(private val context: Context) {
+class UserPreferencesRepository(
+    private val context: Context,
+    private val secretCipher: SecretCipher = AndroidKeystoreSecretCipher()
+) {
 
     private object Keys {
         val DATA_SOURCE_MODE = stringPreferencesKey("data_source_mode")
@@ -47,10 +51,13 @@ class UserPreferencesRepository(private val context: Context) {
             runCatching { MapTileStyle.valueOf(it) }.getOrNull()
         } ?: MapTileStyle.STANDARD
 
+        val storedSecret = prefs[Keys.TDX_CLIENT_SECRET].orEmpty()
+        val decryptedSecret = runCatching { secretCipher.decrypt(storedSecret) }.getOrDefault("")
+
         UserPreferences(
             dataSourceMode = mode,
             tdxClientId = prefs[Keys.TDX_CLIENT_ID].orEmpty(),
-            tdxClientSecret = prefs[Keys.TDX_CLIENT_SECRET].orEmpty(),
+            tdxClientSecret = decryptedSecret,
             pollingIntervalSeconds = (prefs[Keys.POLLING_INTERVAL] ?: 20).coerceIn(10, 120),
             mapTileStyle = mapStyle,
             favoriteStationIds = prefs[Keys.FAVORITE_STATIONS].orEmpty()
@@ -63,10 +70,16 @@ class UserPreferencesRepository(private val context: Context) {
         clientSecret: String,
         pollingIntervalSeconds: Int
     ) {
+        val trimmedSecret = clientSecret.trim()
+        val encryptedSecret = if (trimmedSecret.isEmpty()) {
+            ""
+        } else {
+            secretCipher.encrypt(trimmedSecret)
+        }
         context.dataStore.edit { prefs ->
             prefs[Keys.DATA_SOURCE_MODE] = mode.name
             prefs[Keys.TDX_CLIENT_ID] = clientId.trim()
-            prefs[Keys.TDX_CLIENT_SECRET] = clientSecret.trim()
+            prefs[Keys.TDX_CLIENT_SECRET] = encryptedSecret
             prefs[Keys.POLLING_INTERVAL] = pollingIntervalSeconds.coerceIn(10, 120)
         }
     }

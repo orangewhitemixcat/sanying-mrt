@@ -61,9 +61,6 @@ import tw.sanying.mrt.ui.components.SettingsDialog
 import tw.sanying.mrt.ui.components.StationDetailCard
 import tw.sanying.mrt.ui.components.TrainDetailCard
 import tw.sanying.mrt.ui.map.OsmTrainMap
-import tw.sanying.mrt.ui.theme.DirectionToDingpuColor
-import tw.sanying.mrt.ui.theme.DirectionToFudeColor
-import tw.sanying.mrt.ui.theme.SanyingBlue
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,6 +69,8 @@ import java.util.Locale
 fun MainScreen(viewModel: MainViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val primaryLine = uiState.primaryLine
+    val linesById = remember(uiState.lines) { uiState.linesById }
 
     var hasLocationPermission by remember {
         mutableStateOf(
@@ -101,11 +100,12 @@ fun MainScreen(viewModel: MainViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. 主要內容區：OpenStreetMap 即時地圖 或 全線 12 站列表
+        // 1. 主要內容區：OpenStreetMap 即時地圖 或 全線車站列表
         if (uiState.activeTab == MainTab.MAP) {
             OsmTrainMap(
+                lines = uiState.lines,
                 stations = uiState.stations,
-                trackPolyline = uiState.trackPolyline,
+                tracks = uiState.tracks,
                 trains = uiState.trains,
                 selectedStationId = uiState.selectedStationId,
                 favoriteStationIds = uiState.preferences.favoriteStationIds,
@@ -118,6 +118,7 @@ fun MainScreen(viewModel: MainViewModel) {
             )
         } else {
             LineScheduleList(
+                linesById = linesById,
                 stations = uiState.stations,
                 arrivalsByStation = uiState.arrivalsByStation,
                 trains = uiState.trains,
@@ -152,13 +153,13 @@ fun MainScreen(viewModel: MainViewModel) {
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 三鶯線識別徽章
+                    // 路線識別徽章（依設定動態呈現）
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = SanyingBlue
+                        color = Color(primaryLine.colorHex)
                     ) {
                         Text(
-                            text = "LB",
+                            text = primaryLine.lineId,
                             color = Color.White,
                             fontWeight = FontWeight.ExtraBold,
                             style = MaterialTheme.typography.titleSmall,
@@ -169,7 +170,7 @@ fun MainScreen(viewModel: MainViewModel) {
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "三鶯線即時動態",
+                                text = "${primaryLine.nameZh}即時動態",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -210,7 +211,7 @@ fun MainScreen(viewModel: MainViewModel) {
                 }
             }
 
-            // 地圖模式下顯示方向圖例（簡潔不遮擋視野）
+            // 地圖模式下顯示方向圖例（依路線設定動態呈現）
             if (uiState.activeTab == MainTab.MAP) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -227,8 +228,14 @@ fun MainScreen(viewModel: MainViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LegendDot(color = DirectionToFudeColor, label = "往鶯桃福德")
-                            LegendDot(color = DirectionToDingpuColor, label = "往頂埔")
+                            LegendDot(
+                                color = Color(primaryLine.forwardColorHex),
+                                label = primaryLine.forwardLabel.replace(" ", "")
+                            )
+                            LegendDot(
+                                color = Color(primaryLine.reverseColorHex),
+                                label = primaryLine.reverseLabel.replace(" ", "")
+                            )
                         }
                     }
 
@@ -353,7 +360,9 @@ fun MainScreen(viewModel: MainViewModel) {
         ) {
             when {
                 selectedStation != null -> {
+                    val stationLine = linesById[selectedStation.lineId] ?: primaryLine
                     StationDetailCard(
+                        line = stationLine,
                         station = selectedStation,
                         arrivals = uiState.arrivalsByStation[selectedStation.id].orEmpty(),
                         isFavorite = selectedStation.id in uiState.preferences.favoriteStationIds,
@@ -362,7 +371,9 @@ fun MainScreen(viewModel: MainViewModel) {
                     )
                 }
                 selectedTrain != null -> {
+                    val trainLine = linesById[selectedTrain.lineId] ?: primaryLine
                     TrainDetailCard(
+                        line = trainLine,
                         train = selectedTrain,
                         onJumpToNextStation = {
                             uiState.stations.firstOrNull { it.id == selectedTrain.nextStationId }
@@ -378,6 +389,7 @@ fun MainScreen(viewModel: MainViewModel) {
     // 5. 設定對話框
     if (uiState.showSettingsDialog) {
         SettingsDialog(
+            lines = uiState.lines,
             preferences = uiState.preferences,
             isTestingConnection = uiState.isTestingConnection,
             connectionTestMessage = uiState.connectionTestMessage,

@@ -41,20 +41,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import tw.sanying.mrt.data.SanyingStaticData
 import tw.sanying.mrt.domain.model.LiveTrain
+import tw.sanying.mrt.domain.model.MrtLineConfig
 import tw.sanying.mrt.domain.model.Station
 import tw.sanying.mrt.domain.model.StationArrival
 import tw.sanying.mrt.domain.model.TrainDirection
-import tw.sanying.mrt.ui.theme.DirectionToDingpuColor
-import tw.sanying.mrt.ui.theme.DirectionToFudeColor
-import tw.sanying.mrt.ui.theme.SanyingBlue
 
 /**
- * 全線 12 站垂直路線動態表視圖（可與 OpenStreetMap 地圖自由切換）。
+ * 全線垂直路線動態表視圖（可與 OpenStreetMap 地圖自由切換，支援單線或多線車站）。
  * 點選任一車站可直接切回地圖並聚焦於該站。
  */
 @Composable
 fun LineScheduleList(
+    linesById: Map<String, MrtLineConfig>,
     stations: List<Station>,
     arrivalsByStation: Map<String, List<StationArrival>>,
     trains: List<LiveTrain>,
@@ -73,6 +73,10 @@ fun LineScheduleList(
         }
     }
 
+    val fallbackLine = remember(linesById) {
+        linesById.values.firstOrNull() ?: SanyingStaticData.lineConfig
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         // 篩選列
         Row(
@@ -85,7 +89,7 @@ fun LineScheduleList(
             FilterChip(
                 selected = !onlyFavorites,
                 onClick = { onlyFavorites = false },
-                label = { Text("全線 12 站") }
+                label = { Text("全線 ${stations.size} 站") }
             )
             FilterChip(
                 selected = onlyFavorites,
@@ -101,12 +105,13 @@ fun LineScheduleList(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             itemsIndexed(displayedStations, key = { _, st -> st.id }) { _, station ->
+                val line = linesById[station.lineId] ?: fallbackLine
                 val stationArrivals = arrivalsByStation[station.id].orEmpty()
-                val toFude = stationArrivals
-                    .filter { it.direction == TrainDirection.TO_YINGTAO_FUDE }
+                val forwardArrival = stationArrivals
+                    .filter { it.direction == TrainDirection.FORWARD }
                     .minByOrNull { it.estimateSeconds }
-                val toDingpu = stationArrivals
-                    .filter { it.direction == TrainDirection.TO_DINGPU }
+                val reverseArrival = stationArrivals
+                    .filter { it.direction == TrainDirection.REVERSE }
                     .minByOrNull { it.estimateSeconds }
 
                 // 標示目前停靠或剛接近本站的即時列車
@@ -115,9 +120,10 @@ fun LineScheduleList(
                 }
 
                 StationLineRow(
+                    line = line,
                     station = station,
-                    toFudeArrival = toFude,
-                    toDingpuArrival = toDingpu,
+                    forwardArrival = forwardArrival,
+                    reverseArrival = reverseArrival,
                     nearbyTrains = nearbyTrains,
                     isFavorite = station.id in favoriteStationIds,
                     onClick = { onStationClick(station) },
@@ -130,14 +136,19 @@ fun LineScheduleList(
 
 @Composable
 private fun StationLineRow(
+    line: MrtLineConfig,
     station: Station,
-    toFudeArrival: StationArrival?,
-    toDingpuArrival: StationArrival?,
+    forwardArrival: StationArrival?,
+    reverseArrival: StationArrival?,
     nearbyTrains: List<LiveTrain>,
     isFavorite: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit
 ) {
+    val lineColor = Color(line.colorHex)
+    val forwardColor = Color(line.forwardColorHex)
+    val reverseColor = Color(line.reverseColorHex)
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -159,7 +170,7 @@ private fun StationLineRow(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = SanyingBlue
+                    color = lineColor
                 ) {
                     Text(
                         text = station.id,
@@ -173,11 +184,7 @@ private fun StationLineRow(
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                         nearbyTrains.forEach { train ->
-                            val dotColor = if (train.direction == TrainDirection.TO_YINGTAO_FUDE) {
-                                DirectionToFudeColor
-                            } else {
-                                DirectionToDingpuColor
-                            }
+                            val dotColor = Color(line.directionColorHex(train.direction))
                             Box(
                                 modifier = Modifier
                                     .size(18.dp)
@@ -226,14 +233,14 @@ private fun StationLineRow(
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CompactEtaPill(
-                        prefix = "往福德",
-                        text = if (station.id == "LB12") "終點" else toFudeArrival?.formattedCountdown() ?: "--",
-                        color = DirectionToFudeColor
+                        prefix = line.forwardShortLabel,
+                        text = if (station.id == line.forwardTerminalId) "終點" else forwardArrival?.formattedCountdown() ?: "--",
+                        color = forwardColor
                     )
                     CompactEtaPill(
-                        prefix = "往頂埔",
-                        text = if (station.id == "LB01") "終點" else toDingpuArrival?.formattedCountdown() ?: "--",
-                        color = DirectionToDingpuColor
+                        prefix = line.reverseShortLabel,
+                        text = if (station.id == line.reverseTerminalId) "終點" else reverseArrival?.formattedCountdown() ?: "--",
+                        color = reverseColor
                     )
                 }
             }
